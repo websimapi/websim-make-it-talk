@@ -1,5 +1,3 @@
-
-```javascript
 // Minimal in-browser GIF builder using gif.js and its worker
 let gifWorkerBlob = null;
 
