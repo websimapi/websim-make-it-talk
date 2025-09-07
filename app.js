@@ -321,16 +321,29 @@ async function exportWebM(framesArr, fps, audioUrl) {
   const cctx = c.getContext('2d');
   const vStream = c.captureStream(fps);
   let aStream = null, audioElTmp = null;
-  if (audioUrl) { audioElTmp = new Audio(audioUrl); await new Promise(r => audioElTmp.addEventListener('loadedmetadata', r, { once:true })); aStream = audioElTmp.captureStream?.(); }
+  if (audioUrl) {
+    audioElTmp = new Audio(); audioElTmp.crossOrigin = 'anonymous'; audioElTmp.src = audioUrl;
+    await new Promise(r => audioElTmp.addEventListener('canplaythrough', r, { once: true }));
+    await audioElTmp.play().catch(() => {});
+    await new Promise(r => audioElTmp.addEventListener('playing', r, { once: true }));
+    aStream = audioElTmp.captureStream ? audioElTmp.captureStream() : null;
+    if (!aStream || !aStream.getAudioTracks().length) {
+      const AC = window.AudioContext || window.webkitAudioContext; const ctx = new AC();
+      const dest = ctx.createMediaStreamDestination(); const src = ctx.createMediaElementSource(audioElTmp);
+      src.connect(dest); audioElTmp.muted = true; aStream = dest.stream;
+    }
+  }
   const mix = aStream ? new MediaStream([...vStream.getVideoTracks(), ...aStream.getAudioTracks()]) : vStream;
-  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+    ? 'video/webm;codecs=vp9,opus'
+    : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus') ? 'video/webm;codecs=vp8,opus' : 'video/webm');
   const rec = new MediaRecorder(mix, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
   const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   let totalFrames;
   if (audioElTmp && isFinite(audioElTmp.duration) && audioElTmp.duration > 0) totalFrames = Math.max(fps, Math.ceil(audioElTmp.duration * fps));
-  else totalFrames = framesArr.length; // one loop if no/unknown audio
+  else totalFrames = framesArr.length;
   let i = 0; const interval = 1000 / fps;
-  rec.start(100); if (audioElTmp) { try { await audioElTmp.play(); } catch(_){} }
+  rec.start(100);
   const timer = setInterval(() => {
     const f = framesArr[i % framesArr.length]; cctx.clearRect(0,0,w,h); cctx.drawImage(f, 0, 0, w, h); i++;
     if (i >= totalFrames) { clearInterval(timer); setTimeout(() => rec.stop(), 60); }
