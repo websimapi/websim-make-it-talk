@@ -14,6 +14,8 @@ const btn = el('generateGif');
 const statusEl = el('status');
 const resultImg = el('resultImg');
 const downloadLink = el('downloadLink');
+const downloadWebmBtn = document.getElementById('downloadWebm');
+const downloadWebmLink = document.getElementById('downloadWebmLink');
 let frames = [];
 let currentFrame = 0;
 let drawing = false, lastX = 0, lastY = 0;
@@ -297,6 +299,44 @@ makeTalkBtn.addEventListener('click', async () => {
   } catch (e) { statusEl.textContent = `Make it talk failed: ${e.message || e}`; }
   finally { makeTalkBtn.disabled = false; btn.disabled = false; }
 });
+
+downloadWebmBtn.addEventListener('click', async () => {
+  if (!frames.length) { statusEl.textContent = 'Add at least one frame.'; return; }
+  const fps = clampInt(parseInt(el('fps').value, 10), 1, 60);
+  try { const blob = await exportWebM(frames, fps, currentTtsUrl); setWebmDownload(blob); }
+  catch (e) { statusEl.textContent = `WebM export failed: ${e.message || e}`; }
+});
+
+function setWebmDownload(blob) {
+  const url = URL.createObjectURL(blob);
+  downloadWebmLink.href = url;
+  downloadWebmLink.style.display = 'inline-block';
+  statusEl.textContent = 'WebM ready.';
+}
+
+async function exportWebM(framesArr, fps, audioUrl) {
+  statusEl.textContent = 'Preparing WebM...';
+  const w = framesArr[0].width, h = framesArr[0].height;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const cctx = c.getContext('2d');
+  const vStream = c.captureStream(fps);
+  let aStream = null, audioElTmp = null;
+  if (audioUrl) { audioElTmp = new Audio(audioUrl); await new Promise(r => audioElTmp.addEventListener('loadedmetadata', r, { once:true })); aStream = audioElTmp.captureStream?.(); }
+  const mix = aStream ? new MediaStream([...vStream.getVideoTracks(), ...aStream.getAudioTracks()]) : vStream;
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+  const rec = new MediaRecorder(mix, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
+  const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  let totalFrames;
+  if (audioElTmp && isFinite(audioElTmp.duration) && audioElTmp.duration > 0) totalFrames = Math.max(fps, Math.ceil(audioElTmp.duration * fps));
+  else totalFrames = framesArr.length; // one loop if no/unknown audio
+  let i = 0; const interval = 1000 / fps;
+  rec.start(100); if (audioElTmp) { try { await audioElTmp.play(); } catch(_){} }
+  const timer = setInterval(() => {
+    const f = framesArr[i % framesArr.length]; cctx.clearRect(0,0,w,h); cctx.drawImage(f, 0, 0, w, h); i++;
+    if (i >= totalFrames) { clearInterval(timer); setTimeout(() => rec.stop(), 60); }
+  }, interval);
+  return await new Promise((res, rej) => { rec.onerror = e => rej(e.error || e); rec.onstop = () => res(new Blob(chunks, { type: mime })); });
+}
 
 window.addEventListener('load', () => {
   initFrames(parseInt(document.getElementById('gifWidth').value, 10),
